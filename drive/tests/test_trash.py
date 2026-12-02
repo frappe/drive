@@ -2,8 +2,16 @@
 # See license.txt
 
 import frappe
+from frappe.utils import add_days, now_datetime
 
-from drive.api.files import remove_or_restore, create_folder
+from drive.api.files import (
+    auto_delete_from_trash,
+    clear_deleted_files,
+    create_folder,
+    delete_entities,
+    move,
+    remove_or_restore,
+)
 from drive.tests.utils import DriveTestCase, make_file, read_file
 from drive.utils import get_home_folder
 from drive.utils.files import FileManager
@@ -65,3 +73,70 @@ class TestTrash(DriveTestCase):
         with self.assertRaises(FileExistsError):
             FileManager().move(drive_file, other.path)
         self.assertEqual(read_file(other.name), "b")
+
+
+class TestTrashCleanup(DriveTestCase):
+    """The daily jobs, which run as Administrator."""
+
+    def age(self, name, days, field="_modified"):
+        frappe.db.set_value("Drive File", name, field, add_days(now_datetime(), -days), update_modified=False)
+
+    def status(self, *names):
+        return [frappe.db.get_value("Drive File", name, "is_active") for name in names]
+
+    def folder_with_file(self, title):
+        folder = create_folder(self.team, title)
+        return folder.name, make_file(self.team, f"{title}.txt", title, parent=folder.name).name
+
+    def test_only_items_trashed_over_30_days_ago_are_deleted(self):
+        active_folder, active_file = self.folder_with_file("Active")
+        old_folder, old_child = self.folder_with_file("Old")
+        new_folder, new_child = self.folder_with_file("New")
+        old_file = make_file(self.team, "old.txt").name
+        new_file = make_file(self.team, "new.txt").name
+        undated = make_file(self.team, "undated.txt").name
+        # Everything was last changed long ago. What counts is when it was trashed.
+        for name in (active_folder, active_file, old_child, new_folder, new_child, new_file):
+            self.age(name, 400)
+        remove_or_restore([old_folder, old_file, new_folder, new_file, undated])
+        self.age(old_folder, 32)
+        self.age(old_file, 32)
+        self.age(new_file, 28)
+        frappe.db.set_value("Drive File", undated, "_modified", None)
+
+        frappe.set_user("Administrator")
+        auto_delete_from_trash()
+        self.assertEqual(self.status(old_folder, old_child, old_file), [-1, -1, -1])
+        self.assertEqual(self.status(new_folder, new_file, undated), [0, 0, 0])
+        # Files inside a trashed folder keep their own status, so restoring the folder brings them back
+        self.assertEqual(self.status(active_folder, active_file, new_child), [1, 1, 1])
+
+        # Nothing left to delete is not an error
+        auto_delete_from_trash()
+
+    def test_deleted_records_are_removed_after_30_days(self):
+        old_folder, old_child = self.folder_with_file("Old")
+        new_folder, new_child = self.folder_with_file("New")
+        remove_or_restore([old_folder, new_folder])
+        delete_entities([old_folder, new_folder])
+        self.age(old_folder, 32, "modified")
+        self.age(old_child, 32, "modified")
+
+        frappe.set_user("Administrator")
+        clear_deleted_files()
+        self.assertEqual(self.status(old_folder, old_child), [None, None])
+        self.assertEqual(self.status(new_folder, new_child), [-1, -1])
+
+    def test_a_deleted_file_can_be_older_than_its_folder(self):
+        drive_file = make_file(self.team, "older.txt").name
+        self.age(drive_file, 60, "creation")
+        folder = create_folder(self.team, "Newer").name
+        move([drive_file], folder)
+        remove_or_restore([folder])
+        delete_entities([folder])
+        self.age(folder, 32, "modified")
+        self.age(drive_file, 32, "modified")
+
+        frappe.set_user("Administrator")
+        clear_deleted_files()
+        self.assertEqual(self.status(folder, drive_file), [None, None])
