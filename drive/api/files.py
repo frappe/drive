@@ -930,16 +930,18 @@ def does_entity_exist(name=None, parent_entity=None):
 
 def auto_delete_from_trash():
     days_before = (date.today() - timedelta(days=30)).isoformat()
-    result = frappe.db.get_all(
+    names = frappe.get_all(
         "Drive File",
-        filters={"is_active": 0, "last_modified": ["<", days_before]},
-        fields=["name"],
+        # Trashing sets _modified. Frappe's "<" also matches empty dates, so leave those out.
+        filters=[["is_active", "=", 0], ["_modified", "is", "set"], ["_modified", "<", days_before]],
+        pluck="name",
     )
-    delete_entities(result)
+    if names:
+        delete_entities(names)
 
 
 def clear_deleted_files():
-    days_before = (date.today() + timedelta(days=30)).isoformat()
+    days_before = (date.today() - timedelta(days=30)).isoformat()
     result = frappe.db.get_all(
         "Drive File",
         filters={"is_active": -1, "modified": ["<", days_before]},
