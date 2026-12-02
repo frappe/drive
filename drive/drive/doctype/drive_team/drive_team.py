@@ -56,18 +56,23 @@ class DriveTeam(Document):
             (user_directory_path / "embeds").mkdir(exist_ok=True)
 
     def on_trash(self):
-        user_settings = frappe.get_list("Drive Settings", {"default_team": self.name}, pluck=["name"])
-        for s in user_settings:
-            d = frappe.get_doc("Drive Settings", s)
-            d.default_team = ""
-            d.save()
-        frappe.db.commit()
-
         try:
             files_dir = Path(frappe.get_site_path("private/files"))
             user_directory_path = (files_dir / get_home_folder(self.name).path).resolve()
-            if user_directory_path.is_relative_to(files_dir.resolve()) and user_directory_path != files_dir.resolve():
-                shutil.rmtree(str(user_directory_path))
+            # Teams can share a folder on disk, and a file can stay in its old team's folder after a move
+            other_paths = frappe.get_all(
+                "Drive File", filters=[["team", "!=", self.name], ["path", "is", "set"]], pluck="path"
+            )
+            used_by_another_team = any(
+                (files_dir / path).resolve().is_relative_to(user_directory_path) for path in other_paths
+            )
+            if (
+                user_directory_path.is_relative_to(files_dir.resolve())
+                and user_directory_path != files_dir.resolve()
+                and not used_by_another_team
+            ):
+                # Frappe can still refuse the delete, for example when an invitation links to the team
+                frappe.db.after_commit.add(lambda: shutil.rmtree(user_directory_path, ignore_errors=True))
             frappe.db.delete("Drive File", {"team": self.name})
         except:
             pass

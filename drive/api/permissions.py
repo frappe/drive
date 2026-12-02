@@ -250,6 +250,8 @@ def user_has_permission(doc, ptype, user=None, team=0):
         user = frappe.session.user
     if user == "Administrator" or ptype == "create":
         return True
+    if not doc:
+        return False
     if ptype not in ("read", "write", "comment", "share", "upload"):
         # Should ideally deflect to Framework
         ptype = "write"
