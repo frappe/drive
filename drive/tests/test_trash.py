@@ -9,6 +9,7 @@ from drive.api.files import (
     clear_deleted_files,
     create_folder,
     delete_entities,
+    move,
     remove_or_restore,
 )
 from drive.tests.utils import DriveTestCase, make_file, read_file
@@ -125,3 +126,17 @@ class TestTrashCleanup(DriveTestCase):
         clear_deleted_files()
         self.assertEqual(self.status(old_folder, old_child), [None, None])
         self.assertEqual(self.status(new_folder, new_child), [-1, -1])
+
+    def test_a_deleted_file_can_be_older_than_its_folder(self):
+        drive_file = make_file(self.team, "older.txt").name
+        self.age(drive_file, 60, "creation")
+        folder = create_folder(self.team, "Newer").name
+        move([drive_file], folder)
+        remove_or_restore([folder])
+        delete_entities([folder])
+        self.age(folder, 32, "modified")
+        self.age(drive_file, 32, "modified")
+
+        frappe.set_user("Administrator")
+        clear_deleted_files()
+        self.assertEqual(self.status(folder, drive_file), [None, None])

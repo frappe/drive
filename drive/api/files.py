@@ -948,6 +948,9 @@ def clear_deleted_files():
         fields=["name"],
     )
     for entity in result:
+        # Deleting a folder also deletes the files in it
+        if not frappe.db.exists("Drive File", entity.name):
+            continue
         doc = frappe.get_doc("Drive File", entity, ignore_permissions=True)
         doc.delete()
 
