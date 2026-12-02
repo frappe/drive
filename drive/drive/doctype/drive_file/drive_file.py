@@ -246,7 +246,8 @@ class DriveFile(Document):
 
     def permanent_delete(self):
         write_access = user_has_permission(self, "write")
-        parent_write_access = user_has_permission(self.parent_entity, "write")
+        # A root folder has no parent
+        parent_write_access = self.parent_entity and user_has_permission(self.parent_entity, "write")
 
         if not (write_access or parent_write_access):
             frappe.throw("Not permitted", frappe.PermissionError)
