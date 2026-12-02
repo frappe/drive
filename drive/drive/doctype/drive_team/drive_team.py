@@ -58,14 +58,13 @@ class DriveTeam(Document):
     def on_trash(self):
         try:
             files_dir = Path(frappe.get_site_path("private/files"))
-            home_path = get_home_folder(self.name).path
-            user_directory_path = (files_dir / home_path).resolve()
+            user_directory_path = (files_dir / get_home_folder(self.name).path).resolve()
             # Teams can share a folder on disk, and a file can stay in its old team's folder after a move
-            used_by_another_team = frappe.get_all(
-                "Drive File",
-                filters={"team": ["!=", self.name]},
-                or_filters=[["path", "=", home_path], ["path", "like", f"{home_path}/%"]],
-                limit=1,
+            other_paths = frappe.get_all(
+                "Drive File", filters=[["team", "!=", self.name], ["path", "is", "set"]], pluck="path"
+            )
+            used_by_another_team = any(
+                (files_dir / path).resolve().is_relative_to(user_directory_path) for path in other_paths
             )
             if (
                 user_directory_path.is_relative_to(files_dir.resolve())
